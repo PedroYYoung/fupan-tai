@@ -587,11 +587,18 @@ def build_one(date: str, dates: list, backfill_days: int = 0):
         if r.get("amount_date") == date and not r.get("note"):
             compute.update_series(key, r["name"], "亿元", date, r["amount"])
         svals = series_values(key)
-        if r.get("rank_1y") is None:
-            # 近一年排名 = 最近 244 个交易日窗口内的降序排位（与 series 内 rank_1y、
-            # 前端 oneYearSampleN() 的 244 窗口口径一致；全历史排名另用 rank_all）
-            r["rank_1y"] = compute.rank_of(svals[-244:], r["amount"])
-        r["pctile_all"] = compute.pctile(svals, r["amount"])
+        # 与序列写入入口共用样本门槛：声明 sample_n<30 的序列（如微盘代理）即使点数
+        # 已增长到 30+，也不得在这里生成 rank_1y/pctile_all；沿用旧快照的值同样要清除。
+        rank_ok = compute.rank_enabled(key, len(svals))
+        if not rank_ok:
+            r["rank_1y"] = None
+            r["pctile_all"] = None
+        else:
+            if r.get("rank_1y") is None:
+                # 近一年排名 = 最近 244 个交易日窗口内的降序排位（与 series 内 rank_1y、
+                # 前端 oneYearSampleN() 的 244 窗口口径一致；全历史排名另用 rank_all）
+                r["rank_1y"] = compute.rank_of(svals[-244:], r["amount"])
+            r["pctile_all"] = compute.pctile(svals, r["amount"])
 
     # ---- 指数观察（YTD + 本周/本月/年内均额 + 较昨日变化）----
     # idx_rows 与 wide_rows 可能包含同一指数（如科创50 同为主要指数与宽基成分），

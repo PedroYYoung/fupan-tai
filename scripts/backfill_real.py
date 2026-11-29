@@ -61,21 +61,37 @@ TARGET_DATE = None  # 由 calendar 阶段确定（最近已收盘交易日）
 
 # ---------------------------------------------------------------- 通用
 def write_series_bulk(key: str, name: str, unit: str, values: dict):
-    """批量写序列：一次构建全部点并计算 rank_year/rank_1y/rank_all/pctile（避免逐点 O(n^3)）"""
+    """批量写序列：一次构建全部点并计算 rank_year/rank_1y/rank_all/pctile（避免逐点 O(n^3)）
+
+    与 compute.write_series_merge 共用样本门槛：显式声明 sample_n<30 的序列不得生成排名。
+    顶层口径元信息（coverage_start / sample_n / note 等）必须继承，否则全量构建会把
+    小样本声明抹掉，后续增量按点数误判为「样本充足」。
+    """
+    import json
+    path = os.path.join(DATA_DIR, "series", f"{key}.json")
+    inherited = {}
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+        inherited = {k: v for k, v in obj.items()
+                     if k not in ("points", "updated_at", "key", "name", "unit")}
     points = [{"date": d, "value": v} for d, v in sorted(values.items()) if v is not None]
     vals = [p["value"] for p in points]
     dates = [p["date"] for p in points]
+    enough = compute.rank_sample_size(inherited, len(points)) >= compute.MIN_RANK_SAMPLE
     for i, p in enumerate(points):
         v = p["value"]
+        if not enough:
+            p["rank_all"] = p["pctile"] = p["rank_year"] = p["rank_1y"] = None
+            continue
         p["rank_all"] = compute.rank_of(vals, v)
         p["pctile"] = compute.pctile(vals, v)
         year_vals = [q["value"] for q, d in zip(points, dates) if d.startswith(p["date"][:4])]
         p["rank_year"] = compute.rank_of(year_vals, v) if year_vals else None
         lo = max(0, i - 243)
         p["rank_1y"] = compute.rank_of(vals[lo:i + 1], v)
-    atomic_write_json(os.path.join(DATA_DIR, "series", f"{key}.json"),
-                      {"key": key, "name": name, "unit": unit,
-                       "updated_at": now_iso(), "points": points})
+    atomic_write_json(path, {"key": key, "name": name, "unit": unit,
+                             "updated_at": now_iso(), **inherited, "points": points})
     log(f"序列 {key} 写入 {len(points)} 点（{dates[0]} ~ {dates[-1]}）" if points else f"序列 {key} 空")
 
 

@@ -119,6 +119,32 @@ MICRO_MIN_UNIVERSE = 100   # 微盘代理最小样本：后 10% 至少 100 只�
 MIN_RANK_SAMPLE = 30
 
 
+def rank_sample_size(meta: dict | None, point_count: int) -> int:
+    """排名的有效样本数：序列显式声明的 sample_n 优先，否则用当前点数。
+
+    小样本序列（如 index_amount_micro_proxy 声明 sample_n=4）在日更中点数会增长，
+    但真实可信样本仍以声明为准；若只看 len(points)，某天凑满 30 点会把早期小样本点
+    一次性重算成 rank_all/pctile，违反「样本 <30 一律留空」的口径。
+    """
+    declared = (meta or {}).get("sample_n")
+    if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0:
+        return declared
+    return point_count
+
+
+def rank_enabled(key: str, point_count: int | None = None) -> bool:
+    """读取序列口径声明，判断该序列是否允许生成 rank/pctile（增量与全量共用）。"""
+    import json, os
+    from .common import DATA_DIR
+    path = os.path.join(DATA_DIR, "series", f"{key}.json")
+    obj = {}
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+    n = point_count if point_count is not None else len(obj.get("points") or [])
+    return rank_sample_size(obj, n) >= MIN_RANK_SAMPLE
+
+
 def microcap_proxy_amount(spot_df):
     """微盘代理：全A按总市值升序取后10%等权合成，返回其**平均**成交额（亿元/只）。
 
@@ -280,12 +306,16 @@ def write_series_merge(key: str, name: str, unit: str, values: dict, meta: dict 
         for p in obj.get("points", []):
             if p.get("value") is not None:
                 merged[p["date"]] = p["value"]
+    # 调用方本次显式声明的样本数参与门槛判定（如回补脚本按真实覆盖长度更新 sample_n）
+    if meta:
+        inherited.update(meta)
     merged.update({d: v for d, v in values.items() if v is not None})
     points = [{"date": d, "value": v} for d, v in sorted(merged.items())]
     vals = [p["value"] for p in points]
     dates = [p["date"] for p in points]
-    # 样本过少时排名/百分位无意义（3~5 个点的「历史分位」会误导），一律留空
-    enough = len(points) >= MIN_RANK_SAMPLE
+    # 样本过少时排名/百分位无意义（3~5 个点的「历史分位」会误导），一律留空。
+    # 门槛同时受点数与序列声明的 sample_n 约束，避免增量凑满 30 点后倒灌早期小样本点。
+    enough = rank_sample_size(inherited, len(points)) >= MIN_RANK_SAMPLE
     for i, p in enumerate(points):
         v = p["value"]
         if not enough:
@@ -297,8 +327,6 @@ def write_series_merge(key: str, name: str, unit: str, values: dict, meta: dict 
         p["rank_year"] = rank_of(year_vals, v) if year_vals else None
         lo = max(0, i - 243)
         p["rank_1y"] = rank_of(vals[lo:i + 1], v)
-    if meta:
-        inherited.update(meta)
     atomic_write_json(path, {"key": key, "name": name, "unit": unit,
                              "updated_at": now_iso(), **inherited, "points": points})
     log(f"序列 {key} 共 {len(points)} 点（本次合并 {len(values)} 个新值）")
