@@ -53,13 +53,23 @@ def fetch_pools(date: str, spot_df=None) -> dict:
     """
     out = {"lu": None, "ld": None, "lu_rows": [], "ld_rows": [],
            "lu_ok": False, "ld_ok": False,
-           "lu_src": None, "ld_src": None, "ld_reason": None}
+           "lu_src": None, "ld_src": None, "ld_reason": None, "lu_reason": None}
 
     # ---- 涨停池（历史可用）----
     try:
         zt = retry(lambda: ak.stock_zt_pool_em(date=date), what=f"涨停池{date}")
         out["lu_rows"] = _rows(zt, True)
         out["lu"], out["lu_ok"], out["lu_src"] = len(out["lu_rows"]), True, "eastmoney"
+        # 空池交叉校验：东财「成功但空」不必然等于真实 0（20261210 曾把已核验的 59 覆盖成 0）。
+        # 实时会话持有全市场快照时做独立复核：快照能判定出涨停而池为空 → 视为空池异常，
+        # 改走快照口径并标记降级（ok=False），由调用方决定是否保留已核验旧值。
+        if out["lu"] == 0 and spot_df is not None:
+            spot_rows = _from_spot(spot_df, True)
+            if spot_rows:
+                out["lu_rows"] = spot_rows
+                out["lu"], out["lu_src"], out["lu_ok"] = len(spot_rows), "spot", False
+                out["lu_reason"] = "东财涨停池返回空但快照判定非 0，按空池异常降级为快照口径"
+                log(out["lu_reason"])
     except Exception as e:  # noqa: BLE001
         log(f"涨停池失败（{type(e).__name__}: {e}）")
         if spot_df is not None:
@@ -83,6 +93,14 @@ def fetch_pools(date: str, spot_df=None) -> dict:
         out["ld_rows"] = _rows(dt, False)
         # 接口成功返回：可能是 0 家（真实），此时 ld=0 是合法值
         out["ld"], out["ld_ok"], out["ld_src"] = len(out["ld_rows"]), True, "eastmoney"
+        # 与涨停池相同的空池交叉校验（真实 0 时快照同样判不出跌停，不会误触发）
+        if out["ld"] == 0 and spot_df is not None:
+            spot_rows = _from_spot(spot_df, False)
+            if spot_rows:
+                out["ld_rows"] = spot_rows
+                out["ld"], out["ld_src"], out["ld_ok"] = len(spot_rows), "spot", False
+                out["ld_reason"] = "东财跌停池返回空但快照判定非 0，按空池异常降级为快照口径"
+                log(out["ld_reason"])
     except Exception as e:  # noqa: BLE001
         msg = str(e)
         limited = ("30 个交易日" in msg) or ("30个交易日" in msg)

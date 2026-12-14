@@ -213,3 +213,66 @@ def test_no_stale_amount_presented_as_today():
                 if gap is None or gap > MAX_STALE_DAYS:
                     bad.append((d, r.get("code"), r.get("amount"), r.get("amount_date"), gap))
     assert not bad, f"存在陈旧降级行冒充当日值：{bad[:5]}"
+
+
+# ---------------------------------------------------------------- 空池覆盖保护（20261210 事故回归）
+# 事故链：20261210 首建东财涨停池=59（已核验）；20261211 早间重跑同一日期时涨停池
+# 「成功但返回空表」，lu_ok=True、lu=0，把已核验的 59 覆盖成 0。修复后：
+# 1) fetch_pools 在「东财成功但空」时用全市场快照交叉校验，判出涨停即降级为快照口径；
+# 2) build.py 在空池时不覆盖同日期已核验正数值。
+SPOT_UP_1 = pd.DataFrame({
+    "code": ["600000", "000001"],
+    "name": ["浦发银行", "平安银行"],
+    "change_pct": [10.02, 3.1],
+    "amount": [15e8, 6e8],
+})  # 含 1 只主板涨停（10.02 ≥ 9.9）
+SPOT_DOWN_1 = pd.DataFrame({
+    "code": ["600001", "000002"],
+    "name": ["某股", "某二"],
+    "change_pct": [-10.05, -1.2],
+    "amount": [20e8, 4e8],
+})  # 含 1 只主板跌停（-10.05 ≤ -9.9）
+SPOT_FLAT = pd.DataFrame({
+    "code": ["600000", "000001"],
+    "name": ["浦发银行", "平安银行"],
+    "change_pct": [3.0, -2.0],
+    "amount": [15e8, 6e8],
+})  # 无涨跌停
+
+
+def test_empty_up_pool_with_spot_limitup_is_downgraded(monkeypatch):
+    """涨停池「成功但空」而快照能判定出涨停 → 判为空池异常，降级为快照口径（ok=False）"""
+    monkeypatch.setattr(ak, "stock_zt_pool_em", lambda date=None: pd.DataFrame())
+    monkeypatch.setattr(ak, "stock_zt_pool_dtgc_em", lambda date=None: DT_DF)
+    r = zt_mod.fetch_pools("20261210", SPOT_UP_1)
+    assert r["lu"] == 1, "快照有 1 只涨停，应降级为快照口径得 1"
+    assert r["lu_ok"] is False and r["lu_src"] == "spot"
+    assert "空池" in (r["lu_reason"] or "")
+
+
+def test_empty_up_pool_with_flat_spot_is_real_zero(monkeypatch):
+    """涨停池空且快照也判不出涨停 → 真实 0 家（ok=True），不得被误判成异常"""
+    monkeypatch.setattr(ak, "stock_zt_pool_em", lambda date=None: pd.DataFrame())
+    monkeypatch.setattr(ak, "stock_zt_pool_dtgc_em", lambda date=None: DT_DF)
+    r = zt_mod.fetch_pools("20261210", SPOT_FLAT)
+    assert r["lu"] == 0 and r["lu_ok"] is True and r["lu_src"] == "eastmoney"
+
+
+def test_empty_down_pool_with_spot_limitdown_is_downgraded(monkeypatch):
+    """跌停池「成功但空」而快照能判定出跌停 → 判为空池异常，降级为快照口径"""
+    monkeypatch.setattr(ak, "stock_zt_pool_em", lambda date=None: ZT_DF)
+    monkeypatch.setattr(ak, "stock_zt_pool_dtgc_em", lambda date=None: pd.DataFrame())
+    r = zt_mod.fetch_pools("20261210", SPOT_DOWN_1)
+    assert r["ld"] == 1, "快照有 1 只跌停，应降级为快照口径得 1"
+    assert r["ld_ok"] is False and r["ld_src"] == "spot"
+    assert "空池" in (r["ld_reason"] or "")
+
+
+def test_limit_up_20261210_restored_matches_snapshot():
+    """20261210 事故回归锁：涨停序列与快照必须一致为东财核验值 59，且序列无 0 值"""
+    lu = {p["date"]: p["value"] for p in _series("limit_up_down")}
+    assert lu.get("20261210") == 59, "20261210 涨停应为东财直采核验值 59，而非 0"
+    with open(os.path.join(DATA_DIR, "daily", "20261210.json"), encoding="utf-8") as f:
+        emo = json.load(f).get("emotion") or {}
+    assert emo.get("limit_up") == 59, "快照 20261210 emotion.limit_up 应为 59"
+    assert not [d for d, v in lu.items() if v == 0], "limit_up_down 序列存在 0 值点"

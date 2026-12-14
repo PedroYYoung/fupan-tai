@@ -373,7 +373,7 @@ def build_one(date: str, dates: list, backfill_days: int = 0):
     limit_pool_quality = {
         "limit_up_src": pools["lu_src"], "limit_up_ok": pools["lu_ok"],
         "limit_down_src": pools["ld_src"], "limit_down_ok": pools["ld_ok"],
-        "limit_down_note": pools["ld_reason"],
+        "limit_up_note": pools.get("lu_reason"), "limit_down_note": pools.get("ld_reason"),
     }
 
     # ---- 源优先级保护：降级口径不得覆盖此前直接取自东财池的有效值 ----
@@ -404,6 +404,41 @@ def build_one(date: str, dates: list, backfill_days: int = 0):
             limit_down = kept
             ld_rows = copy.deepcopy(old_emo.get("ld_over10e") or [])
             limit_pool_quality["limit_down_note"] = "kept_previous_eastmoney"
+
+    # ---- 空池覆盖保护（20261210 事故回归）----
+    # 事故：20261210 首建东财涨停池=59（已核验）；20261211 早间重跑同一日期时涨停池
+    # 「成功但返回空表」，lu_ok=True、lu=0，把已核验的 59 覆盖成 0。因此除了异常分支，
+    # 「成功但空」也不得覆盖同日期已核验的正数值：旧快照有值 → 沿用旧值；
+    # 旧快照缺失但序列已有正数值 → 同样保留，不用空池改写。
+    def _keep_positive_on_empty_pool(field: str, src_key: str, ok_key: str, got):
+        if got != 0:
+            return got
+        old_v = old_emo.get(field)
+        if old_q.get(ok_key) is True and isinstance(old_v, (int, float)) and old_v > 0:
+            log(f"{field} 空池覆盖保护：本次东财池返回 0，保留 {date} 已核验值 {old_v}")
+            limit_pool_quality[ok_key] = True
+            limit_pool_quality[src_key] = old_q.get(src_key)
+            limit_pool_quality[f"{field}_note"] = "empty_pool_kept_previous"
+            return old_v
+        key = "limit_up_down" if field == "limit_up" else "limit_down"
+        for pt in series_points(key):
+            if pt["date"] == date and isinstance(pt.get("value"), (int, float)) and pt["value"] > 0:
+                log(f"{field} 空池覆盖保护：快照无旧值，但序列 {date} 已有 {pt['value']}，"
+                    "保留序列值、不用空池写 0")
+                limit_pool_quality[f"{field}_note"] = "empty_pool_kept_series"
+                return pt["value"]
+        return got
+
+    if pools["lu_ok"] and limit_up == 0:
+        kept = _keep_positive_on_empty_pool("limit_up", "limit_up_src", "limit_up_ok", limit_up)
+        if kept != limit_up:
+            limit_up = kept
+            lu_rows = copy.deepcopy(old_emo.get("lu_over10e") or [])
+    if pools["ld_ok"] and limit_down == 0:
+        kept = _keep_positive_on_empty_pool("limit_down", "limit_down_src", "limit_down_ok", limit_down)
+        if kept != limit_down:
+            limit_down = kept
+            ld_rows = copy.deepcopy(old_emo.get("ld_over10e") or [])
 
     lu_over10e = sorted((r for r in lu_rows if r["amount"] >= 10), key=lambda x: -x["amount"])[:30]
     ld_over10e = sorted((r for r in ld_rows if r["amount"] >= 10), key=lambda x: -x["amount"])[:30]
