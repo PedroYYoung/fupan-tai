@@ -12,6 +12,7 @@ export const router = createRouter({
     { path: '/concentration', name: 'concentration', component: () => import('./views/ConcentrationView.vue') },
     { path: '/liquidity', name: 'liquidity', component: () => import('./views/LiquidityView.vue') },
     { path: '/emotion', name: 'emotion', component: () => import('./views/EmotionView.vue') },
+    { path: '/screening', name: 'screening', component: () => import('./views/ScreeningView.vue') },
     { path: '/industry', name: 'industry', component: () => import('./views/IndustryView.vue') },
     { path: '/notes', name: 'notes', component: () => import('./views/NotesView.vue') },
     { path: '/report', name: 'report', component: () => import('./views/ReportView.vue') },
