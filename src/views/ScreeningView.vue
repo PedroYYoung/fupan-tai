@@ -132,6 +132,18 @@ function exportThs() {
   download(`精细化筛选_同花顺自选_${date}.txt`, txt, 'text/plain;charset=utf-8')
 }
 
+/** 导出带名称的同花顺自选清单（TXT，每行「6位代码<TAB>股票名称」；独立文件名） */
+function exportThsNamed() {
+  const list = filtered.value
+  const date = snapshot.value?.trade_date ?? ''
+  if (!list.length) {
+    window.alert('当前筛选结果为空，不导出')
+    return
+  }
+  const txt = list.map((s) => `${s.code.slice(-6)}\t${s.name}`).join('\n') + '\n'
+  download(`精细化筛选_同花顺自选含名称_${date}.txt`, txt, 'text/plain;charset=utf-8')
+}
+
 /** 导出完整 CSV（UTF-8 BOM，代码保留前导零；独立文件名） */
 function exportCsv() {
   const list = filtered.value
@@ -169,6 +181,7 @@ function exportCsv() {
         <button class="btn" @click="refresh">⟳ 刷新</button>
         <button class="btn secondary" @click="exportCsv">⬇ 导出 CSV</button>
         <button class="btn secondary" @click="exportThs">⬇ 导出同花顺自选</button>
+        <button class="btn secondary" @click="exportThsNamed">⬇ 导出同花顺自选(含名称)</button>
       </div>
       <div v-if="snapshot" class="meta-line">
         <span>符合 <strong class="num">{{ filtered.length }}</strong> / {{ snapshot.count }} 只</span>
@@ -228,7 +241,7 @@ function exportCsv() {
         </table>
       </div>
       <p class="muted" style="font-size:11px; margin-top:6px">
-        导出说明：同花顺自选清单为 TXT、每行一个 6 位代码（独立文件，与高活跃个股导出不冲突）；CSV 采用 UTF-8 BOM，证券代码以 ="xxxxxx" 保留前导零。本模块仅作客观数据展示，不构成投资建议。
+        导出说明：同花顺自选清单为 TXT（每行一个 6 位代码），另提供「含名称」TXT（每行「6位代码&lt;TAB&gt;股票名称」）；CSV 采用 UTF-8 BOM，证券代码以 ="xxxxxx" 保留前导零。以上均为独立文件，与高活跃个股导出不冲突。本模块仅作客观数据展示，不构成投资建议。
       </p>
     </div>
   </div>
