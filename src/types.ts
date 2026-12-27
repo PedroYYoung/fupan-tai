@@ -166,6 +166,51 @@ export interface ActiveStock {
   is_limit_up: boolean
 }
 
+/** 精细化筛选单只股票：日线MACD金叉 + 连续成交金额红柱，两项同时满足（独立新模块） */
+export interface ScreeningStock {
+  code: string
+  name: string
+  close: number
+  change_pct: number
+  /** 当日成交额（亿元，展示用） */
+  amount: number
+  /** 当日成交额（元，精确值） */
+  amount_raw: number
+  /** 已经金叉=crossed / 即将金叉=about */
+  macd_status: 'crossed' | 'about'
+  dif: number
+  dea: number
+  /** DIF - DEA */
+  dif_dea_diff: number
+  /** 连续成交金额红柱天数（>=3） */
+  red_bar_days: number
+  /** 首次进入当前连续筛选状态的日期 */
+  first_state_date: string
+}
+
+/** 每日精细化筛选结果快照（scripts/build_screening.py 产出，仅结果不含原始行情） */
+export interface ScreeningSnapshot {
+  trade_date: string
+  base_date: string
+  generated_at: string
+  source: string
+  criteria: Record<string, string>
+  pool_total: number
+  evaluated: number
+  count: number
+  stocks: ScreeningStock[]
+}
+
+export interface ScreeningLatest {
+  latest: string | null
+  updated_at: string
+  count: number | null
+}
+
+export interface ScreeningIndex {
+  dates: string[]
+}
+
 export interface Sparklines {
   total_amount: { date: string; value: number }[]
   margin: { date: string; value: number }[]

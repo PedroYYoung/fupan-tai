@@ -19,6 +19,7 @@ const nav: NavEntry[] = [
   { path: '/concentration', icon: '🎯', label: '个股集中度', enabled: true },
   { path: '/liquidity', icon: '📐', label: '流动性结构', enabled: true },
   { path: '/emotion', icon: '🔥', label: '上板与上涨', enabled: true },
+  { path: '/screening', icon: '🔬', label: '精细化筛选', enabled: true },
   { path: '/report', icon: '📋', label: '复盘报告', enabled: true },
   { path: '/calendar', icon: '🔍', label: '日历回溯', enabled: true },
   { path: '/status', icon: '🟢', label: '数据状态', enabled: true },
